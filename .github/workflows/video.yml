@@ -1,0 +1,45 @@
+name: Rishi Video Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Video topic"
+        required: true
+        type: string
+
+jobs:
+  create-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Generate video
+        run: python create_video.py
+        env:
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+          VIDEO_TOPIC: ${{ inputs.topic }}
+
+      - name: Save generated video
+        uses: actions/upload-artifact@v4
+        with:
+          name: rishi-video
+          path: output/
+          if-no-files-found: error
