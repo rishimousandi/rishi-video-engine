@@ -39,8 +39,12 @@ def create_clip(number):
         },
         timeout=120
     )
-    response.raise_for_status()
-    data = response.json()
+   if not response.ok:
+    print("AGNES ERROR:", response.status_code)
+    print("DETAILS:", response.text)
+    raise RuntimeError("Agnes video request failed")
+
+data = response.json() 
 
     video_id = data.get("video_id") or data.get("id")
     if not video_id:
