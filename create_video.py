@@ -1,7 +1,6 @@
 import os
 import time
 import requests
-import subprocess
 from pathlib import Path
 
 API = "https://apihub.agnes-ai.com"
@@ -9,104 +8,74 @@ KEY = os.environ["AGNES_API_KEY"]
 TOPIC = os.environ["VIDEO_TOPIC"]
 MODEL = "agnes-video-2.5-flash"
 
-HEADERS = {
+headers = {
     "Authorization": f"Bearer {KEY}",
     "Content-Type": "application/json"
 }
 
-OUT = Path("output")
-OUT.mkdir(exist_ok=True)
+output = Path("output")
+output.mkdir(exist_ok=True)
 
+print("Submitting video request...")
 
-def create_clip(number):
-    prompt = (
-        f"Create a cinematic vertical 9:16 video scene "
-        f"about {TOPIC}. Scene {number} of 6. "
-        "Bengali storytelling style, realistic visuals, "
-        "smooth camera movement, consistent characters, "
-        "no text, no subtitles."
-    )
+response = requests.post(
+    API + "/v1/videos",
+    headers=headers,
+    json={
+        "model": MODEL,
+        "prompt": (
+            f"Cinematic Bengali storytelling scene about {TOPIC}. "
+            "Realistic visuals, smooth camera movement, vertical video."
+        ),
+        "mode": "text",
+        "seconds": "5",
+        "size": "720P",
+        "aspect_ratio": "9:16",
+        "n": 1
+    },
+    timeout=120
+)
 
-    response = requests.post(
-        API + "/v1/videos",
-        headers=HEADERS,
-        json={
-            "model": MODEL,
-            "prompt": prompt,
-            "seconds": "10",
-            "size": "720P",
-            "aspect_ratio": "9:16"
+print("CREATE RESPONSE:", response.status_code, response.text)
+
+response.raise_for_status()
+data = response.json()
+
+video_id = data.get("video_id") or data.get("id")
+
+if not video_id:
+    raise RuntimeError("Video ID missing: " + str(data))
+
+for attempt in range(60):
+    time.sleep(15)
+
+    result_response = requests.get(
+        API + "/agnesapi",
+        headers=headers,
+        params={
+            "video_id": video_id,
+            "model_name": MODEL
         },
-        timeout=120
+        timeout=60
     )
-   if not response.ok:
-    print("AGNES ERROR:", response.status_code)
-    print("DETAILS:", response.text)
-    raise RuntimeError("Agnes video request failed")
 
-data = response.json() 
+    print("CHECK:", result_response.text)
+    result_response.raise_for_status()
+    result = result_response.json()
 
-    video_id = data.get("video_id") or data.get("id")
-    if not video_id:
-        raise RuntimeError(f"Video ID missing: {data}")
+    if result.get("status") == "completed":
+        url = result.get("url") or result.get("video_url")
+        if not url:
+            raise RuntimeError("Video URL missing")
 
-    for attempt in range(60):
-        time.sleep(15)
+        video = requests.get(url, timeout=180)
+        video.raise_for_status()
 
-        check = requests.get(
-            API + "/agnesapi",
-            headers=HEADERS,
-            params={
-                "video_id": video_id,
-                "model_name": MODEL
-            },
-            timeout=60
-        )
-        check.raise_for_status()
-        result = check.json()
+        (output / "test_video.mp4").write_bytes(video.content)
+        print("VIDEO CREATED SUCCESSFULLY")
+        break
 
-        status = result.get("status")
-
-        if status == "completed":
-            url = result.get("url") or result.get("video_url")
-            if not url:
-                raise RuntimeError("Video URL missing")
-
-            video = requests.get(url, timeout=180)
-            video.raise_for_status()
-
-            path = OUT / f"clip_{number}.mp4"
-            path.write_bytes(video.content)
-            return path
-
-        if status == "failed":
-            raise RuntimeError(str(result))
-
+    if result.get("status") == "failed":
+        raise RuntimeError(str(result))
+else:
     raise TimeoutError("Video generation timed out")
-
-
-clips = []
-
-for number in range(1, 7):
-    print(f"Generating scene {number}/6")
-    clips.append(create_clip(number))
-
-list_file = OUT / "clips.txt"
-
-with list_file.open("w") as file:
-    for clip in clips:
-        file.write(f"file '{clip.resolve()}'\n")
-
-subprocess.run([
-    "ffmpeg",
-    "-y",
-    "-f", "concat",
-    "-safe", "0",
-    "-i", str(list_file),
-    "-c:v", "libx264",
-    "-pix_fmt", "yuv420p",
-    "-an",
-    str(OUT / "rishi_reel.mp4")
-], check=True)
-
-print("SUCCESS: Video created")
